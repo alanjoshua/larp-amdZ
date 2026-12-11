@@ -57,6 +57,9 @@ pub enum Target {
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
+    /// The title's post-processing vignette (`larp_hle::screenfx`): 0 left
+    /// out, 1 as the title draws it.
+    Vignette,
     /// Mouse and keyboard as in Darner (`larp_hle` `gameinput::mnk`): 0 off, 1 on.
     DarnerMouse,
     /// Display language for the layer's menu, overlay and advisor
@@ -87,6 +90,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::Language => Some("English"),
             Target::FirstPerson => Some("off"),
+            Target::Vignette => Some("on"),
             Target::DarnerMouse => Some("off"),
         }
     }
@@ -107,6 +111,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::Vignette
             | Target::DarnerMouse
             | Target::Language => false,
         }
@@ -416,6 +421,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "vignette",
+        page: Page::Picture,
+        label: "Vignette",
+        about: "The post-processing vignette: darkened corners and edges of the picture. Off removes it at once, without changing shaders. Game build 1.0.2.1 only.",
+        target: Target::Vignette,
+        choices: SWITCH,
+        when: When::Now,
+        env: Some("LARP_VIGNETTE"),
     },
     Setting {
         key: "darner_mouse",
