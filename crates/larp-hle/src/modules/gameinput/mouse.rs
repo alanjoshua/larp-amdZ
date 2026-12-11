@@ -7,6 +7,7 @@
 //! - Natural PC GTA keybinds + customizable `controls.ini` beside `larp`
 //! - Auto cursor capture on window click (when in `mnk` mode or no controller used),
 //!   auto release on focus loss, `F10` menu open, or `Alt+Tab`
+//! - With a controller in use, hide the OS cursor over the foreground game area, except in menus
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -389,6 +390,14 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
     }
 }
 
+/// Whether a controller session should hide the cursor for this window message.
+/// Menu and non-client cursors stay available; foreground is checked on every message.
+#[cfg(windows)]
+fn should_hide_pad_cursor(message: u32, lparam: isize, foreground: bool, in_menu: bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    message == wm::WM_SETCURSOR && foreground && !in_menu && (lparam as u16) == wm::HTCLIENT as u16
+}
+
 #[cfg(windows)]
 pub fn handle_window_message(
     hwnd: windows_sys::Win32::Foundation::HWND,
@@ -400,6 +409,21 @@ pub fn handle_window_message(
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+    // LarpCity's pad-only cursor handling, also covering this fork's automatic pad mode.
+    // SetCursor (rather than ShowCursor) does not alter the capture state or its cursor count.
+    let pad_in_use = controls_mode() == ControlsMode::Pad
+        || (!mouse_captured() && super::HOST_PAD_USED.load(Ordering::Relaxed));
+    if message == wm::WM_SETCURSOR && pad_in_use {
+        // SAFETY: plain cursor calls on the window's thread.
+        let foreground = unsafe { wm::GetForegroundWindow() == hwnd };
+        let in_menu = crate::settings::is_open() || crate::mousehook::is_menu_or_paused();
+        if should_hide_pad_cursor(message, lparam, foreground, in_menu) {
+            // SAFETY: a null cursor hides it over the client area until the next cursor message.
+            unsafe { wm::SetCursor(std::ptr::null_mut()) };
+            return true;
+        }
+    }
 
     if !mnk_enabled() {
         return false;
@@ -653,6 +677,19 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn controller_cursor_hides_only_in_foreground_play() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+        assert!(should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, true, false));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, false, false));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCLIENT as isize, true, true));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTCAPTION as isize, true, false));
+        assert!(!should_hide_pad_cursor(wm::WM_SETCURSOR, wm::HTLEFT as isize, true, false));
+        assert!(!should_hide_pad_cursor(wm::WM_MOUSEMOVE, wm::HTCLIENT as isize, true, false));
+        assert!(!should_hide_pad_cursor(wm::WM_LBUTTONDOWN, wm::HTCLIENT as isize, true, false));
+    }
 
     fn ks(vk: u8) -> KeyState {
         KeyState {
