@@ -1,8 +1,9 @@
 # Replacement shaders
 
 HLSL of our own for title programs whose translation is the wrong shape: written by hand, or made from
-the translation (below, "From a translation"). Each file here,
-`<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`; every run uses the compiled
+the translation (below, "From a translation"). Each HLSL file here,
+`<hash>.<stage>.hlsl`, compiles to `target/shader-replace/<hash>.<stage>.dxil`. An already compiled
+container may be kept here as `<hash>.<stage>.dxil` and is copied unchanged; every run uses the compiled
 container in place of the translator's code for that program. The layer finds that folder from its executable's
 place (or `shader-replace` beside it, a distribution's), and `LARP_SHADER_REPLACE=<folder, as a Windows path>`
 names another. The mechanism, the folder's lookup and what it checks: `crates/larp-gpu/src/shader_replace.rs`.
@@ -11,7 +12,8 @@ names another. The mechanism, the folder's lookup and what it checks: `crates/la
   "shader translated").
 - `<stage>`: `compute`, `pixel`, `vertex` or `mesh` (profiles `cs_6_6`, `ps_6_6`, `vs_6_6`, `ms_6_6`; entry
   `main`).
-- Nothing derived from the title's files goes in this folder beyond what the HLSL itself states.
+- No shader binary or other data from the title's files is kept here. A precompiled DXIL is output generated
+  by a translator, with its origin and reason documented below.
 
 ## The one rule: you replace the code, not the interface
 
@@ -263,14 +265,31 @@ converted by hand, as `6d7fe7745ab9c6d8`'s was.
 
 ## Compiling
 
-The program's build compiles this folder into `target/shader-replace/` and copies the `.views` declarations
-and `.interface` files there (`apps/larp/build.rs`, which says when a file is compiled and with which
-dxc and flags), so `cargo build` of the program is enough and a file that fails fails the build. A launch
+The program's build compiles this folder into `target/shader-replace/` and copies precompiled `.dxil`
+containers, `.views` declarations and `.interface` files there (`apps/larp/build.rs`, which says when a
+file is compiled and with which dxc and flags), so `cargo build` of the program is enough and a file that
+fails fails the build. A launch
 refuses a source changed since the build. One file by hand, into a folder of one's own:
 dxc with the build script's flags (validated, so the container's digest is set, and
 reflection stripped). A container compiled without
 validation (`-Vd`, digest zero) is accepted: the layer sets the digest native D3D12 checks and says so in the
 log line.
+
+### `dd24ff46af3ae6ee.compute.dxil`: the water SSR ray-list producer
+
+This is LarpCity v1.2.4-amd's generated translation of the same console program, provided by NaYruk in
+[larp-amd issue 1019](https://github.com/iceboerg00/larp-amd/issues/1019). The current translator's
+semantically equivalent output makes an RDNA 2 driver produce dark, moving blocks in the water reflections
+resolved by `CS_RayPrePass_Water_SSR` (`11276d0c8bbe180a`). The translations differ mainly in empty branch
+blocks and an equivalent byte-mask expansion; the precise driver trigger is not known. Replacing only this
+producer removes the blocks without dropping the SSR pass or changing the water's appearance. Confirmed on
+an RX 6950 XT by NaYruk and the fork maintainer, and on an RX 7900 XTX by the maintainer.
+
+The attached file is kept byte for byte (118,868 bytes; SHA-256
+`5a65aa4d96ff62b380c67a9d931e9da07ae4c3c0a411cb278bd2b7e6ceb86686`). It replaces the code only: the
+current translation still supplies the binding interface, which is what lets this container be exchanged
+safely. This is a targeted driver workaround, not evidence for changing reciprocal lowering or for adding
+`11276d0c8bbe180a` to `leave_out`.
 
 ## What the log says
 

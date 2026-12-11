@@ -13668,6 +13668,12 @@ impl Host {
                 // Until the list that copies from it has run.
                 retire(panel);
             }
+            if let Some(probe) = crate::xefg::take_probe() {
+                // The probe is a one-frame sample; wait so it reads finished
+                // vectors rather than the last frame's mapping.
+                settle_now(WHY_SYNC);
+                crate::capture::report_vectors(frame, &probe.buffer, &probe.footprint, probe.camera, probe.scale);
+            }
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);
             }

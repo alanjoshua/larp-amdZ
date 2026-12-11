@@ -148,6 +148,35 @@ fn fit_into(area: &RECT, width: i32, height: i32) -> (i32, i32) {
     )
 }
 
+/// The execution state Windows needs for a display that must stay on (`awake`),
+/// or for the normal display timeout to apply again.
+#[cfg(windows)]
+fn display_execution_state(awake: bool) -> windows_sys::Win32::System::Power::EXECUTION_STATE {
+    use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
+    ES_CONTINUOUS | if awake { ES_DISPLAY_REQUIRED } else { 0 }
+}
+
+/// Keeps the display on while the game is the active application. Controller
+/// input does not reset Windows' idle timer, and the title's screen-timeout
+/// deferral does not cover every gameplay session.
+#[cfg(windows)]
+fn keep_display_awake(awake: bool) {
+    use windows_sys::Win32::System::Power::SetThreadExecutionState;
+    static AWAKE: AtomicBool = AtomicBool::new(false);
+    if AWAKE.swap(awake, Ordering::Relaxed) == awake {
+        return;
+    }
+    // ES_CONTINUOUS alone releases a previous display requirement. No system
+    // requirement is set, so Windows may still sleep the computer normally.
+    if unsafe { SetThreadExecutionState(display_execution_state(awake)) } == 0 {
+        // The call did not change the state: retry it at the next focus change.
+        AWAKE.store(!awake, Ordering::Relaxed);
+        tracing::warn!(error = %std::io::Error::last_os_error(), awake, "Windows display timeout request failed");
+        return;
+    }
+    tracing::debug!(awake, "Windows display timeout: changed for application focus");
+}
+
 /// Puts our procedure in front of the title's.
 fn hook(hwnd: HWND) {
     if hwnd.is_null() {
@@ -162,6 +191,10 @@ fn hook(hwnd: HWND) {
     }
     super::theme::apply(hwnd);
     super::gameinput::mnk::register_raw_mouse(hwnd);
+    // SAFETY: a plain query of the window's current foreground state.
+    if unsafe { wm::GetForegroundWindow() } == hwnd {
+        keep_display_awake(true);
+    }
 }
 
 /// Mouse and keyboard's share of the window's messages
@@ -219,6 +252,11 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // Follow application focus rather than controller or mouse input: Windows
+    // otherwise turns the display off during an ordinary controller session.
+    if message == wm::WM_ACTIVATEAPP {
+        keep_display_awake(wparam != 0);
+    }
     // A user close (close button, Alt+F4, window or taskbar menu); a
     // console title never sees one, nor a WM_CLOSE from it.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_CLOSE as usize {
@@ -269,6 +307,7 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     if ENDING.swap(true, Ordering::SeqCst) {
         return;
     }
+    keep_display_awake(false);
     let suspend = routines().clone();
     tracing::info!(routines = suspend.len(), "title: suspending ({why})");
     // Whoever comes first (the routines or the deadline) runs `then`; the
@@ -360,6 +399,18 @@ fn end() {
     larp_gpu::pipeline::save_pipeline_cache();
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_power_request_is_continuous_only_while_the_game_is_active() {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
+        assert_eq!(display_execution_state(true), ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+        assert_eq!(display_execution_state(false), ES_CONTINUOUS);
+    }
 }
 
 pub(crate) fn module() -> HleModule {

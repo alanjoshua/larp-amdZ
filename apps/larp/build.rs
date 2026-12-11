@@ -6,9 +6,9 @@
 //! here so that no build of the program leaves them out or behind their
 //! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
 //! that is missing or older than the source or than any include (`*.hlsli`,
-//! `*.h` under `shaders/`); and a `.views` or `.interface` file beside a
-//! source is copied beside the output. A file that fails, or is misnamed,
-//! fails the build.
+//! `*.h` under `shaders/`). An already compiled `.dxil`, and a `.views` or
+//! `.interface` file beside a source, is copied beside the output. A file
+//! that fails, or is misnamed, fails the build.
 //!
 //! The compiler is dxc: the one `DXC` names, else on a Windows host the
 //! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
@@ -151,7 +151,7 @@ fn replacements() {
         else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface") {
+        if !matches!(kind, "hlsl" | "dxil" | "views" | "interface") {
             continue;
         }
         let Some(profile) = profile(name) else {
