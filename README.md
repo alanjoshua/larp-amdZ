@@ -1,4 +1,18 @@
-# larp-amd
+# larp-amdZ
+
+> **Private fork.** This is my personal fork of [larp-amd](https://github.com/iceboerg00/larp-amd), based on upstream `amd-4.6.1` (`6b5c936`). It exists to fix issues found while playing on an RX 7900 XTX. It is not an official larp-amd release.
+>
+> Changes in this fork:
+>
+> - Controller gameplay hides the mouse cursor.
+> - The Windows display-timeout no longer blanks the monitor while the game is running.
+> - HDR presentation fixes: the HDR10 scene plane is used as the presentation base instead of the 8-bit interface plane, layer panels are PQ-encoded on an HDR10 output, and an optional HDR luminance probe was added for diagnostics.
+> - Vignette toggle: `vignette` in `settings.ini` / F10, or `LARP_VIGNETTE=0` to disable it.
+> - Optional weather fix for build 1.0.2.1: `weather_fix` in `settings.ini` / F10, or `LARP_WEATHER_FIX=1`. It is off by default and experimental; see [docs/weather.md](docs/weather.md).
+> - Optional `LARP_MV_PROBE=1` diagnostic for the motion vectors supplied to XeSS frame generation.
+> - A replacement water-SSR shader that removes dark, moving blocks from water reflections on some RX cards.
+>
+> The rest of this README is upstream larp-amd documentation.
 
 larp is a compatibility layer that runs Xbox Series titles natively on Windows, from files you supply. **larp-amd** is a fork of it that runs well on **AMD Radeon** cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel too.
 
