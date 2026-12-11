@@ -40,6 +40,7 @@ Set these in `Larp\bin\launch.ps1` (or in your shell before running `larp.exe ru
 | `LARP_DARK_TITLE` | `auto`, `1`, `0` | `auto` | Applies Windows 10/11 dark title bar (`auto` follows system theme). |
 | `LARP_EXPOSURE` | `-2.0` .. `+2.0` | `0.0` | Live brightness offset in EV (also adjustable live in the `F10` menu). |
 | `LARP_VIGNETTE` | `0`, `1` | `1` | The title's post-processing vignette (darkened corners and edges). `0` removes it at once (also the `F10` `vignette` row; game build 1.0.2.1 only). |
+| `LARP_WEATHER_FIX` | `0`, `1` | `0` | Opt-in stuck-weather fix for build 1.0.2.1: clears expired holds, releases weather left locked by scripts, and advances the season with the story. Read once at start (also `F10` / `weather_fix`; the variable wins). Weather still follows the title's schedule; winter is mostly clear. |
 | `LARP_HDR` | `0`, `1` | `0` | Enables native HDR10 (`DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`) when Windows HDR is on. |
 | `LARP_HDR_MAX_NITS` | `200..10000` | EDID | Overrides display peak luminance reported to the title in HDR10 mode. |
 | `LARP_HDR_PAPER_WHITE` | `80..500` | `150` | SDR HUD / UI brightness in nits when `LARP_HDR=1`. |

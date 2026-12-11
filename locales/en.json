@@ -103,6 +103,8 @@
     "setting.first_person.label": "First-person view",
     "setting.vignette.about": "The post-processing vignette: darkened corners and edges of the picture. Off removes it at once, without changing shaders. Game build 1.0.2.1 only.",
     "setting.vignette.label": "Vignette",
+    "setting.weather_fix.about": "The title's stuck weather selection: clears expired holds, releases weather left locked by scripts, and advances the season with the story. Read once at start. Experimental; game build 1.0.2.1 only.",
+    "setting.weather_fix.label": "Weather fix",
     "setting.frame_generation.about": "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
     "setting.frame_generation.label": "Frame generation",
     "setting.frame_generator.about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, or AMD FSR's. Either works with either upscaler.",
