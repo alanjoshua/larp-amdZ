@@ -831,3 +831,20 @@ pub(crate) fn report() {
          programs that do not translate"
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_water_ssr_producer_replacement_is_a_usable_compute_container() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../shaders/replace/dd24ff46af3ae6ee.compute.dxil");
+        let ((hash, stage), file) = load(&path).expect("the shipped replacement passes the loader's checks");
+        assert_eq!(hash, "dd24ff46af3ae6ee");
+        assert_eq!(stage, "compute");
+        assert_eq!(file.bytes.len(), 118_868);
+        assert!(file.views.is_empty());
+        assert!(file.interface.is_none());
+    }
+}
