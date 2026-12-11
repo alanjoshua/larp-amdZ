@@ -101,6 +101,8 @@
     "setting.exposure.label": "Exposure (EV)",
     "setting.first_person.about": "The view from the character's eyes, on foot and driving (the title has it, no control of its reaches it). F7 switches it too. Game build 1.0.2.1 only.",
     "setting.first_person.label": "First-person view",
+    "setting.vignette.about": "The post-processing vignette: darkened corners and edges of the picture. Off removes it at once, without changing shaders. Game build 1.0.2.1 only.",
+    "setting.vignette.label": "Vignette",
     "setting.frame_generation.about": "Pictures generated between the title's frames: one, two or three to each (2x to 4x; FSR makes one). Needs DLSS or FSR upscaling.",
     "setting.frame_generation.label": "Frame generation",
     "setting.frame_generator.about": "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, or AMD FSR's. Either works with either upscaler.",
