@@ -507,9 +507,146 @@ fn report_hdr10(frame: u64, buffer: &ID3D12Resource, f: D3D12_SUBRESOURCE_FOOTPR
     );
 }
 
+/// A half float's value, for motion vectors stored as `R16G16_FLOAT`.
+fn half_value(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exp = i32::from((bits >> 10) & 0x1F);
+    let mantissa = f32::from(bits & 0x03FF) / 1024.0;
+    match exp {
+        0 => sign * mantissa * 2f32.powi(-14),
+        31 if mantissa == 0.0 => sign * f32::INFINITY,
+        31 => f32::NAN,
+        _ => sign * (1.0 + mantissa) * 2f32.powi(exp - 15),
+    }
+}
+
+#[derive(Default)]
+struct Vectors {
+    sampled: u64,
+    zero: u64,
+    sum: [f64; 2],
+    max: f32,
+}
+
+/// How much the vectors in one horizontal band move, sampled every fourth
+/// pixel: the zero share, the mean absolute x and y, and the largest
+/// component.
+fn vector_band(rows: &[u8], pitch: usize, width: u32, height: u32, top: u32, bottom: u32, texel: usize) -> Vectors {
+    let mut out = Vectors::default();
+    for y in ((u64::from(top) * u64::from(height) / 100) as usize..(u64::from(bottom) * u64::from(height) / 100) as usize)
+        .step_by(4)
+    {
+        let row = &rows[y * pitch..];
+        for x in (0..width as usize).step_by(4) {
+            let at = x * texel;
+            let (vx, vy) = match texel {
+                4 => (
+                    half_value(u16::from_le_bytes([row[at], row[at + 1]])),
+                    half_value(u16::from_le_bytes([row[at + 2], row[at + 3]])),
+                ),
+                8 => (
+                    f32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]]),
+                    f32::from_le_bytes([row[at + 4], row[at + 5], row[at + 6], row[at + 7]]),
+                ),
+                _ => return out,
+            };
+            if !vx.is_finite() || !vy.is_finite() {
+                continue;
+            }
+            out.sampled += 1;
+            out.zero += u64::from(vx.abs() < 1e-6 && vy.abs() < 1e-6);
+            out.sum[0] += f64::from(vx.abs());
+            out.sum[1] += f64::from(vy.abs());
+            out.max = out.max.max(vx.abs()).max(vy.abs());
+        }
+    }
+    out
+}
+
+/// Reports the motion vectors handed to XeSS: the top 5-45% of the picture
+/// (sky and clouds, or whatever is there) against the lower 55-95% as a
+/// control. Zero vectors there mean the title wrote no motion for those
+/// pixels, and frame generation has only its optical flow to move them.
+pub(crate) fn report_vectors(
+    frame: u64,
+    buffer: &ID3D12Resource,
+    footprint: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    camera: bool,
+    scale: [f32; 2],
+) {
+    let f = footprint.Footprint;
+    let texel = match f.Format {
+        DXGI_FORMAT_R16G16_FLOAT => 4,
+        DXGI_FORMAT_R32G32_FLOAT => 8,
+        other => {
+            tracing::warn!(format = other.0, "motion-vector probe: not a two-channel float texture");
+            return;
+        }
+    };
+    let mut data = std::ptr::null_mut();
+    // SAFETY: the readback copy has run and was waited for; the mapping spans
+    // the footprint's rows.
+    unsafe {
+        if buffer.Map(0, None, Some(&mut data)).is_err() {
+            return;
+        }
+        let rows = std::slice::from_raw_parts(data.cast::<u8>(), f.RowPitch as usize * f.Height as usize);
+        let top = vector_band(rows, f.RowPitch as usize, f.Width, f.Height, 5, 45, texel);
+        let lower = vector_band(rows, f.RowPitch as usize, f.Width, f.Height, 55, 95, texel);
+        buffer.Unmap(0, None);
+        let share = |v: &Vectors| 100.0 * v.zero as f64 / v.sampled.max(1) as f64;
+        let mean = |v: &Vectors, i: usize| v.sum[i] / v.sampled.max(1) as f64;
+        tracing::info!(
+            frame,
+            width = f.Width,
+            height = f.Height,
+            format = f.Format.0,
+            camera,
+            scale_x = scale[0],
+            scale_y = scale[1],
+            top_zero_percent = share(&top),
+            top_mean_x = mean(&top, 0),
+            top_mean_y = mean(&top, 1),
+            top_max = top.max,
+            lower_zero_percent = share(&lower),
+            lower_mean_x = mean(&lower, 0),
+            lower_mean_y = mean(&lower, 1),
+            lower_max = lower.max,
+            "motion-vector probe: the vectors given to XeSS (top 5-45% against the lower 55-95%)"
+        );
+    }
+}
+
 #[cfg(test)]
 mod hdr10_tests {
-    use super::pq_nits;
+    use super::{half_value, pq_nits, vector_band};
+
+    #[test]
+    fn half_motion_vectors_decode() {
+        assert_eq!(half_value(0x0000), 0.0);
+        assert_eq!(half_value(0x3C00), 1.0);
+        assert_eq!(half_value(0xBC00), -1.0);
+        assert!((half_value(0x3555) - 1.0 / 3.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_band_counts_the_vectors_it_samples() {
+        // 8 x 8 pixels, every fourth row and column visited: two rows of
+        // zero vectors, two of (1, 2), 16-bit half each.
+        let mut rows = vec![0u8; 8 * 8 * 4];
+        for y in 4..8 {
+            for x in 0..8 {
+                let at = y * 8 * 4 + x * 4;
+                rows[at..at + 2].copy_from_slice(&0x3C00u16.to_le_bytes());
+                rows[at + 2..at + 4].copy_from_slice(&0x4000u16.to_le_bytes());
+            }
+        }
+        let top = vector_band(&rows, 8 * 4, 8, 8, 0, 100, 4);
+        assert_eq!(top.sampled, 4);
+        assert_eq!(top.zero, 2);
+        assert!((top.sum[0] - 2.0).abs() < 1e-6);
+        assert!((top.max - 2.0).abs() < 1e-6);
+    }
 
     #[test]
     fn pq_codes_read_back_as_luminance() {

@@ -19,7 +19,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT, D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device,
+    ID3D12GraphicsCommandList, ID3D12Resource,
+};
 use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4};
 use windows::core::{GUID, Interface};
 
@@ -331,6 +334,58 @@ fn held() -> std::sync::MutexGuard<'static, Option<Running>> {
     RUNNING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `LARP_MV_PROBE=1`: read back the motion vectors handed to XeSS now and
+/// then, for whether sky/cloud pixels have any. Off otherwise.
+fn probe_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_MV_PROBE")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+    })
+}
+
+/// A motion-vector readback waiting for the frame's list to run.
+pub(crate) struct VectorProbe {
+    pub(crate) buffer: ID3D12Resource,
+    pub(crate) footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    pub(crate) camera: bool,
+    pub(crate) scale: [f32; 2],
+}
+
+static PROBE: Mutex<Option<VectorProbe>> = Mutex::new(None);
+static PROBE_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// The motion vectors XeSS was given, once their readback has run; the caller
+/// waits for it and reports it ([`crate::capture::report_vectors`]).
+pub(crate) fn take_probe() -> Option<VectorProbe> {
+    PROBE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Records a copy of the frame's motion vectors into a readback buffer, every
+/// 60 frames while `LARP_MV_PROBE=1`. `vectors` is in [`crate::dlssfg::XEFG_INPUT_STATE`].
+fn record_probe(list: &ID3D12GraphicsCommandList, vectors: &ID3D12Resource, camera: bool, scale: [f32; 2]) {
+    if !probe_enabled() || !PROBE_TICK.fetch_add(1, Relaxed).is_multiple_of(60) {
+        return;
+    }
+    // A late readback of the last probe is dropped: the probe is a sample,
+    // not a queue.
+    if PROBE.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let rest = crate::dlssfg::XEFG_INPUT_STATE;
+    let copy = D3D12_RESOURCE_STATES(0x800);
+    // SAFETY: an open list; the vectors are in `rest`, and the copy back to
+    // `rest` runs before XeSS tags them.
+    unsafe {
+        list.ResourceBarrier(&[crate::host::transition(vectors, rest, copy)]);
+        let made = crate::capture::read_back(&host.device, list, vectors);
+        list.ResourceBarrier(&[crate::host::transition(vectors, copy, rest)]);
+        let Some((buffer, footprint)) = made else { return };
+        *PROBE.lock().unwrap_or_else(|e| e.into_inner()) = Some(VectorProbe { buffer, footprint, camera, scale });
+    }
+}
+
 /// Intel's proxy swap chain for `hwnd` in place of a plain one, when XeSS FG is asked for; `None` (asked for or
 /// not) leaves the plain one to the caller. Depth inverted, motion vectors at render size without jitter: the
 /// title's (1.0.2.1); a frame of another kind is presented without generation.
@@ -472,6 +527,7 @@ pub(crate) fn tag(
         incoming_state: state.0,
     };
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
+    record_probe(list, &input.vectors, input.camera.is_some(), input.vectors_scale);
     let (view, projection) = input.camera.map_or((IDENTITY, IDENTITY), |(v, p)| (flat(v), flat(p)));
     let constants = FrameConstants {
         view,
