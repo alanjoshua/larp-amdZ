@@ -176,6 +176,11 @@ fn mouse_and_keyboard(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) 
             mnk::on_raw_input(lparam);
             return Some(0);
         }
+        // A controller session hides the cursor even with Darner's mouse
+        // handling in front; otherwise the mouse's capture decides.
+        wm::WM_SETCURSOR if super::gameinput::mouse::hide_pad_cursor(hwnd, message, lparam) => {
+            return Some(1);
+        }
         wm::WM_SETCURSOR if mnk::native_mouse_enabled() && (lparam & 0xffff) == wm::HTCLIENT as isize => {
             // SAFETY: plain cursor calls on the window's thread.
             unsafe {
